@@ -46,7 +46,7 @@
   </div></header>
   <main class="wrap">
     <div class="card">
-      <form id="schedule-form" action="https://docs.google.com/forms/d/e/1FAIpQLSfvlAYIxoOw-YjAg68krYh7ehHtaGXGNNHTq-bvwjyc72I4dQ/formResponse" method="post" target="_blank" rel="noopener">
+      <form id="schedule-form" action="/api/submit" method="post">
         <div><label for="work-date">Ημερομηνία *</label><input id="work-date" name="date" type="date" required></div>
         <div>
           <label for="employee">Εργαζόμενος *</label>
@@ -74,7 +74,7 @@
         <p class="status" id="status" role="status" aria-live="polite"></p>
       </form>
     </div>
-    <p class="fallback">Με την υποβολή ανοίγει η επιβεβαίωση της Google Form σε νέα καρτέλα. Έλεγξε ότι εμφανίζεται μήνυμα καταχώρισης. Μπορείς επίσης να <a href="https://docs.google.com/forms/d/e/1FAIpQLSfvlAYIxoOw-YjAg68krYh7ehHtaGXGNNHTq-bvwjyc72I4dQ/viewform" target="_blank" rel="noopener noreferrer">ανοίξεις την Google Form</a>.</p>
+    <p class="fallback">Η επιβεβαίωση της καταχώρισης εμφανίζεται εδώ. Αν χρειαστεί, μπορείς επίσης να <a href="https://docs.google.com/forms/d/e/1FAIpQLSfvlAYIxoOw-YjAg68krYh7ehHtaGXGNNHTq-bvwjyc72I4dQ/viewform" target="_blank" rel="noopener noreferrer">ανοίξεις την Google Form</a>.</p>
   </main>
   <script>
     const form = document.getElementById('schedule-form');
@@ -209,42 +209,55 @@
     end.addEventListener('input', updateDuration);
     form.addEventListener('input', () => { status.textContent = ''; status.className = 'status'; });
 
-    form.addEventListener('submit', event => {
-      form.querySelectorAll('[data-google-field]').forEach(field => field.remove());
+    let submitting = false;
+    let lastSubmitted = '';
+    const submitButton = document.getElementById('submit');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (submitting) return;
       const selectedName = employee.value === '__new__' ? newEmployee.value.trim() : employee.value;
       if (!selectedName) {
-        event.preventDefault();
         newEmployee.setCustomValidity('Συμπλήρωσε το ονοματεπώνυμο.');
         newEmployee.reportValidity();
         return;
       }
       newEmployee.setCustomValidity('');
-      if (employee.value === '__new__') rememberName(selectedName);
-      const [year, month, day] = workDate.value.split('-');
-      const [startHour, startMinute] = start.value.split(':');
-      const [endHour, endMinute] = end.value.split(':');
-      const fields = {
-        'entry.1536766606_year': year,
-        'entry.1536766606_month': String(Number(month)),
-        'entry.1536766606_day': String(Number(day)),
-        'entry.583823459': selectedName,
-        'entry.1890602341_hour': String(Number(startHour)),
-        'entry.1890602341_minute': startMinute,
-        'entry.2088125975_hour': String(Number(endHour)),
-        'entry.2088125975_minute': endMinute,
-        fvv: '1',
-        pageHistory: '0'
-      };
-      for (const [name, value] of Object.entries(fields)) {
-        const field = document.createElement('input');
-        field.type = 'hidden';
-        field.name = name;
-        field.value = value;
-        field.dataset.googleField = '';
-        form.append(field);
+      const payload = { date: workDate.value, employee: selectedName, start: start.value, end: end.value };
+      const fingerprint = JSON.stringify(payload);
+      if (fingerprint === lastSubmitted) {
+        status.className = 'status success';
+        status.textContent = 'Αυτή η καταχώριση έχει ήδη υποβληθεί. Άλλαξε τα στοιχεία για νέα καταχώριση.';
+        return;
       }
+      submitting = true;
+      submitButton.disabled = true;
+      submitButton.textContent = 'Αποστολή…';
+      form.setAttribute('aria-busy', 'true');
       status.className = 'status';
-      status.textContent = 'Έλεγξε τη νέα καρτέλα για την επιβεβαίωση της καταχώρισης.';
+      status.textContent = 'Γίνεται αποστολή της καταχώρισης…';
+      try {
+        const response = await fetch('/api/submit', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: fingerprint
+        });
+        const result = await response.json();
+        if (!response.ok || result.ok !== true) throw new Error('Submission not confirmed');
+        lastSubmitted = fingerprint;
+        rememberName(selectedName);
+        employee.value = selectedName;
+        newEmployeeField.hidden = true;
+        newEmployee.required = false;
+        status.className = 'status success';
+        status.textContent = 'Η καταχώριση ολοκληρώθηκε επιτυχώς. Μπορείς να συμπληρώσεις το επόμενο ωράριο.';
+      } catch {
+        status.className = 'status error';
+        status.textContent = 'Δεν επιβεβαιώθηκε η καταχώριση. Τα στοιχεία σου παραμένουν στη φόρμα. Έλεγξε το Google Sheet πριν ξαναπατήσεις Υποβολή, για να αποφύγεις διπλή εγγραφή.';
+      } finally {
+        submitting = false;
+        submitButton.disabled = false;
+        submitButton.textContent = 'Υποβολή';
+        form.removeAttribute('aria-busy');
+      }
     });
   </script>
 </body>
